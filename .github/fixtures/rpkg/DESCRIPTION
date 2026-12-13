@@ -1,0 +1,11 @@
+Package: rvtestpkg
+Version: 0.0.1
+Title: Test Package for setup-r-dependencies
+Description: A package that only exists to test setup-r-dependencies.
+License: MIT
+Encoding: UTF-8
+Imports:
+    glue (>= 1.6.0)
+Suggests:
+    withr
+Config/Needs/check: crayon

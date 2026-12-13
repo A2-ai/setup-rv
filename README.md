@@ -115,6 +115,20 @@ But **if** you need to access the repository content, you have run `actions/chec
 Running `actions/checkout` after `setup-rv` **is not supported**.
 
 
+## Installing R packages
+
+To install your package's dependencies with rv, without writing an `rproject.toml`, use
+[`setup-r-dependencies`](setup-r-dependencies/README.md). It works like
+`r-lib/actions/setup-r-dependencies`:
+
+```yaml
+- uses: r-lib/actions/setup-r@v2
+- uses: JosiahParry/setup-rv/setup-r-dependencies@main
+  with:
+    extra-packages: any::rcmdcheck
+    needs: check
+```
+
 ## Development
 
 This action can be built using bun by running

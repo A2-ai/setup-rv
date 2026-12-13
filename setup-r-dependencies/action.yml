@@ -1,0 +1,298 @@
+name: 'setup-r-dependencies'
+description: 'Install R package dependencies'
+inputs:
+  cache:
+    description: 'Whether packages should be cached across runs or not. If `"always"` is provided, the package cache will be saved even if the workflow fails.'
+    required: true
+    default: 'true'
+  cache-version:
+    description: 'The version of the cache, change this from the default (1) to start over with a fresh cache. Ignored if cache: false'
+    required: true
+    default: '1'
+  extra-packages:
+    description: 'Any extra packages to install outside of the packages listed in the dependencies'
+  needs:
+    description: 'Any extra Config/Needs fields which need to be included when installing dependencies'
+  packages:
+    description: 'Which package(s) to install.'
+    default: 'deps::., any::sessioninfo'
+  working-directory:
+    description: 'The directory that package paths such as `deps::.` are relative to.'
+    default: '.'
+  dependencies:
+    description: 'Types of dependencies to install for `deps::` packages. Must be an R expression. `"all"` or `TRUE` also installs Suggests; `NA` or `"hard"` installs only hard dependencies.'
+    default: '"all"'
+  bioconductor:
+    description: 'Whether to add the Bioconductor repositories. If it is "auto" (the default), they are added when a package uses `bioc::` or a DESCRIPTION has a biocViews field.'
+    default: 'auto'
+  install-sysdeps:
+    description: 'Whether to install missing system dependencies on Linux with the system package manager.'
+    default: 'true'
+  rv-version:
+    description: 'Which version of rv to install. Leave blank to use the rv already on the PATH, or the latest release if there is none.'
+    default: ''
+  install-pandoc:
+    description: 'Whether to install pandoc. By default it is installed if it is not on the PATH and the local package suggests or depends on the rmarkdown package.'
+  pandoc-version:
+    description: 'Pandoc version to install.'
+    default: '3.8.3'
+  install-quarto:
+    description: |
+      Whether to install quarto. If it is 'auto' (the default), it is
+      installed if there is at least one `.qmd` file in the repository,
+      inside `working-directory`. Set to 'true' to always install it.
+      Set to 'false' to never install it.
+    default: 'auto'
+  quarto-version:
+    description: |
+      Version of quarto to install, if quarto is installed. It is passed
+      to the `quarto-dev/quarto-actions/setup@v2` action. The default is
+      'release' to install the latest release. Other possible values are
+      a version number number (without the `v` prefix), and 'pre-release'.
+    default: 'release'
+outputs:
+  library:
+    description: 'The path of the library the packages were installed into'
+    value: ${{ steps.project.outputs.library }}
+runs:
+  using: "composite"
+  steps:
+      - name: Check for rv
+        id: check-rv
+        shell: bash
+        run: |
+          if command -v rv >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install rv
+        if: ${{ inputs.rv-version != '' || steps.check-rv.outputs.found != 'true' }}
+        uses: a2-ai/setup-rv@dd7424cb4da09c619fc3eee02e19dc75b242ab4f
+        with:
+          version: ${{ inputs.rv-version }}
+
+      - name: Set JAVA_HOME (Windows)
+        if: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          if [ -z "${JAVA_HOME:-}" ]; then
+            arch="${RUNNER_ARCH^^}"
+            case "${arch}" in
+              X64) echo "JAVA_HOME=${JAVA_HOME_21_X64}" >> $GITHUB_ENV ;;
+              ARM64) echo "JAVA_HOME=${JAVA_HOME_21_AARCH64}" >> $GITHUB_ENV ;;
+              *) echo "Warning: unsupported Windows architecture '${arch}', JAVA_HOME not set by setup-r-dependencies." >&2 ;;
+            esac
+          fi
+
+      - name: Install tomledit
+        shell: Rscript {0}
+        env:
+          TOOLS_LIB: ${{ runner.temp }}/setup-r-dependencies-tools
+        run: |
+          cat("::group::Install tomledit\n")
+          lib <- Sys.getenv("TOOLS_LIB")
+          dir.create(lib, recursive = TRUE, showWarnings = FALSE)
+          .libPaths(c(lib, .libPaths()))
+          if (!requireNamespace("tomledit", quietly = TRUE)) {
+            repos <- getOption("repos")
+            if (!length(repos) || "@CRAN@" %in% repos) repos <- c(CRAN = "https://cloud.r-project.org")
+            install.packages("tomledit", lib = lib, repos = repos)
+          }
+          if (!requireNamespace("tomledit", quietly = TRUE)) {
+            cat("::error::Couldn't install the tomledit package, which this action needs to write the rv project.\n")
+            quit(save = "no", status = 1)
+          }
+          cat("::endgroup::\n")
+
+      - name: Write rv project
+        id: install
+        shell: Rscript {0}
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          TOOLS_LIB: ${{ runner.temp }}/setup-r-dependencies-tools
+          RV_PROJECT_DIR: ${{ runner.temp }}/setup-r-dependencies
+          INPUT_PACKAGES: ${{ inputs.packages }}
+          INPUT_EXTRA_PACKAGES: ${{ inputs.extra-packages }}
+          INPUT_NEEDS: ${{ inputs.needs }}
+          INPUT_DEPENDENCIES: ${{ inputs.dependencies }}
+          INPUT_BIOCONDUCTOR: ${{ inputs.bioconductor }}
+        run: |
+          cat("::group::Write rv project\n")
+          .libPaths(c(Sys.getenv("TOOLS_LIB"), .libPaths()))
+          source(file.path(Sys.getenv("GITHUB_ACTION_PATH"), "generate-config.R"))
+          cat("::endgroup::\n")
+
+      - name: Resolve dependencies
+        id: project
+        shell: bash
+        working-directory: ${{ runner.temp }}/setup-r-dependencies
+        run: |
+          echo "::group::Resolve dependencies"
+          if [ -s github-packages.txt ]; then
+            rv add --no-sync $(cat github-packages.txt)
+          fi
+          cat rproject.toml
+          if [ "$RUNNER_OS" = "Windows" ]; then root="$(pwd -W)"; sep=";"; else root="$(pwd)"; sep=":"; fi
+          library="$root/$(rv library)"
+          mkdir -p "$library"
+          echo "library=$library" >> "$GITHUB_OUTPUT"
+          if [ -n "${R_LIBS_USER:-}" ]; then
+            echo "R_LIBS_USER=${library}${sep}${R_LIBS_USER}" >> "$GITHUB_ENV"
+          else
+            echo "R_LIBS_USER=${library}" >> "$GITHUB_ENV"
+          fi
+          echo "::endgroup::"
+          echo "::group::Plan"
+          rv plan
+          echo "::endgroup::"
+
+      - name: Adjust PATH to avoid using zstd from Rtools
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo 'C:/tools/zstd' >> $GITHUB_PATH
+
+      - name: Don't use tar 1.30 from Rtools35 to store the cache
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if command -v /c/Rtools/bin/tar && /c/Rtools/bin/tar --version | grep -q 'tar (GNU tar) 1.30'
+            then echo 'C:/Program Files/Git/usr/bin' >> $GITHUB_PATH
+          fi
+
+      - name: R package cache
+        if: inputs.cache == 'true'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: ${{ steps.project.outputs.library }}
+          key: ${{ format('rv-{0}-{1}-{2}-{3}-{4}', steps.install.outputs.os-version, steps.install.outputs.r-version, steps.install.outputs.r-arch, inputs.cache-version, steps.install.outputs.hash) }}
+          restore-keys: ${{ format('rv-{0}-{1}-{2}-{3}-', steps.install.outputs.os-version, steps.install.outputs.r-version, steps.install.outputs.r-arch, inputs.cache-version) }}
+
+      - name: R package cache restore
+        id: cache-packages-restore
+        if: inputs.cache == 'always'
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: ${{ steps.project.outputs.library }}
+          key: ${{ format('rv-{0}-{1}-{2}-{3}-{4}', steps.install.outputs.os-version, steps.install.outputs.r-version, steps.install.outputs.r-arch, inputs.cache-version, steps.install.outputs.hash) }}
+          restore-keys: ${{ format('rv-{0}-{1}-{2}-{3}-', steps.install.outputs.os-version, steps.install.outputs.r-version, steps.install.outputs.r-arch, inputs.cache-version) }}
+
+      - name: Install system dependencies
+        if: ${{ runner.os == 'Linux' && inputs.install-sysdeps == 'true' }}
+        shell: bash
+        working-directory: ${{ runner.temp }}/setup-r-dependencies
+        run: |
+          echo "::group::Install system dependencies"
+          if ! sysdeps="$(rv sysdeps --only-absent)"; then
+            echo "::warning::rv couldn't list the system dependencies for this OS, so none were installed."
+            echo "::endgroup::"
+            exit 0
+          fi
+          if [ -z "$sysdeps" ]; then
+            echo "All system dependencies are already installed."
+            echo "::endgroup::"
+            exit 0
+          fi
+          echo "Installing: $(echo $sysdeps)"
+          if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then SUDO="sudo"; else SUDO=""; fi
+          if command -v apt-get >/dev/null 2>&1; then
+            $SUDO apt-get update -y -qq
+            $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y $sysdeps
+          elif command -v dnf >/dev/null 2>&1; then
+            $SUDO dnf install -y $sysdeps
+          elif command -v yum >/dev/null 2>&1; then
+            $SUDO yum install -y $sysdeps
+          elif command -v zypper >/dev/null 2>&1; then
+            $SUDO zypper --non-interactive install $sysdeps
+          else
+            echo "::warning::No supported package manager found. Install these system dependencies yourself: $(echo $sysdeps)"
+          fi
+          echo "::endgroup::"
+
+      - name: Install dependencies
+        shell: bash
+        working-directory: ${{ runner.temp }}/setup-r-dependencies
+        run: |
+          echo "::group::Install/update packages"
+          rv sync
+          echo "::endgroup::"
+
+      - name: Check whether pandoc needs to be installed
+        id: check-pandoc
+        shell: bash
+        run: |
+          o='${{ inputs.install-pandoc }}'
+          if [ "$o" != "true" ] && [ "$o" != "false" ]; then
+            if command -v pandoc >/dev/null 2>&1; then
+              echo "Pandoc is already installed at $(command -v pandoc)"
+              o=false
+            else
+              o='${{ steps.install.outputs.needs-pandoc }}'
+            fi
+          fi
+          echo "install=$o" >> "$GITHUB_OUTPUT"
+
+      - name: Install pandoc if needed
+        if: ${{ steps.check-pandoc.outputs.install == 'true' }}
+        uses: r-lib/actions/setup-pandoc@9f58233a78a2a9fd874714be10f8bba627233339
+        with:
+          pandoc-version: ${{ inputs.pandoc-version }}
+
+      - name: Check whether quarto is needed
+        id: check-quarto
+        run: |
+          # Quarto check
+          cat("::group::Check if package needs quarto\n")
+          o <- '${{ inputs.install-quarto }}'
+          if (! o %in% c('true', 'false')) {
+            if (Sys.which("quarto") != "") {
+              cat("Quarto is already installed at", Sys.which("quarto"), "\n")
+              o <- "false"
+            } else {
+              qmd <- dir(recursive = TRUE, pattern = "[.]qmd$")
+              if (length(qmd) > 0) {
+                cat("Quarto is needed for qmd file(s):", qmd[1], "...\n")
+                o <- "true"
+              } else {
+                cat("No qmd files found, Quarto is not needed.\n")
+                o <- "false"
+              }
+            }
+          }
+          cat("install=", o, "\n", file = Sys.getenv("GITHUB_OUTPUT"), sep = "", append = TRUE)
+          cat("::endgroup::\n")
+        shell: Rscript {0}
+        working-directory: ${{ inputs.working-directory }}
+
+      - name: Install quarto if needed
+        if: ${{ steps.check-quarto.outputs.install == 'true' }}
+        uses: quarto-dev/quarto-actions/setup@8a96df13519ee81fd526f2dfca5962811136661b
+        with:
+          version: ${{ inputs.quarto-version }}
+
+      - name: Session info
+        run: |
+          # Session info
+          cat("::group::Session info\n")
+          if (requireNamespace("sessioninfo", quietly = TRUE)) {
+            if (packageVersion("sessioninfo") >= "1.2.1") {
+              sessioninfo::session_info(pkgs = "installed", include_base = TRUE)
+            } else {
+              options(width = 200)
+              sessioninfo::session_info(rownames(installed.packages()), include_base=TRUE)
+            }
+          } else {
+            sessionInfo()
+          }
+          cat("::endgroup::\n")
+        shell: Rscript {0}
+        working-directory: ${{ inputs.working-directory }}
+
+      - name: R package cache save
+        if: ${{ always() && steps.cache-packages-restore.outputs.cache-hit != 'true' && inputs.cache == 'always' }}
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: ${{ steps.project.outputs.library }}
+          key: ${{ steps.cache-packages-restore.outputs.cache-primary-key }}
