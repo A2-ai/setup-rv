@@ -117,7 +117,6 @@ for (spec in grep("^deps::", specs, value = TRUE)) {
   }
 }
 
-# TODO use vector(mode = "list") etc with the corect lenght
 n <- length(specs)
 entries <- vector(mode = "list", n)
 github <- character(n)
@@ -128,7 +127,8 @@ hashed_files <- character(n)
 use_bioc <- FALSE
 needs_pandoc <- FALSE
 
-for (spec in specs) {
+for (i in seq_along(specs)) {
+  spec <- specs[[i]]
   p <- parse_spec(spec)
   name <- p$name
   type <- p$type
@@ -142,18 +142,18 @@ for (spec in specs) {
         "`. Remove the version, or point the repositories at a snapshot that has it."
       )
     }
-    entries <- c(entries, list(body))
+    entries[[i]] <- body
   } else if (type == "bioc") {
     use_bioc <- TRUE
-    entries <- c(entries, list(list(name = body, bioconductor = TRUE)))
+    entries[[i]] <- list(name = body, bioconductor = TRUE)
   } else if (type == "local") {
     desc <- read_description(body)
-    hashed_files <- c(hashed_files, file.path(body, "DESCRIPTION"))
-    entries <- c(entries, list(list(name = desc[["Package"]], path = body)))
+    hashed_files[i] <- file.path(body, "DESCRIPTION")
+    entries[[i]] <- list(name = desc[["Package"]], path = body)
   } else if (type == "deps") {
     desc <- read_description(body)
 
-    hashed_files <- c(hashed_files, file.path(body, "DESCRIPTION"))
+    hashed_files[i] <- file.path(body, "DESCRIPTION")
 
     entry <- list(
       name = desc[["Package"]],
@@ -165,7 +165,7 @@ for (spec in specs) {
       entry$install_suggestions <- TRUE
     }
 
-    entries <- c(entries, list(entry))
+    entries[[i]] <- entry
 
     if (!is.na(desc["biocViews"])) {
       use_bioc <- TRUE
@@ -187,7 +187,7 @@ for (spec in specs) {
       )
     }
 
-    entries <- c(entries, list(list(name = name, url = body)))
+    entries[[i]] <- list(name = name, url = body)
   } else if (type == "github" && !grepl("#", body, fixed = TRUE)) {
     if (grepl("@\\*", body)) {
       fail(
@@ -217,7 +217,7 @@ for (spec in specs) {
     } else {
       ""
     }
-    github <- c(github, paste0(parts[1], "/", parts[2], ref, subdir))
+    github[i] <- paste0(parts[1], "/", parts[2], ref, subdir)
   } else {
     if (is.na(name) || !grepl(pkg_re, name)) {
       fail(
@@ -230,9 +230,14 @@ for (spec in specs) {
         "`."
       )
     }
-    remotes[[name]] <- paste0(name, "=", type, "::", body)
+    remotes[i] <- paste0(name, "=", type, "::", body)
   }
 }
+
+entries <- Filter(Negate(is.null), entries)
+github <- github[nzchar(github)]
+remotes <- remotes[nzchar(remotes)]
+hashed_files <- hashed_files[nzchar(hashed_files)]
 
 if (length(remotes) > 0) {
   remotes_dir <- file.path(project_dir, "remotes")
@@ -241,7 +246,7 @@ if (length(remotes) > 0) {
     c(
       "Package: setupRdependencies",
       "Version: 0.0.0",
-      paste0("Imports: ", paste(names(remotes), collapse = ", ")),
+      paste0("Imports: ", paste(sub("=.*$", "", remotes), collapse = ", ")),
       paste0("Remotes: ", paste(remotes, collapse = ", "))
     ),
     file.path(remotes_dir, "DESCRIPTION")
