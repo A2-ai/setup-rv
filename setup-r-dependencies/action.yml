@@ -185,13 +185,13 @@ runs:
         working-directory: ${{ runner.temp }}/setup-r-dependencies
         run: |
           echo "::group::Install system dependencies"
-          if ! sysdeps="$(rv sysdeps --only-absent)"; then
+          if ! sysdeps="$(rv sysdeps)"; then
             echo "::warning::rv couldn't list the system dependencies for this OS, so none were installed."
             echo "::endgroup::"
             exit 0
           fi
           if [ -z "$sysdeps" ]; then
-            echo "All system dependencies are already installed."
+            echo "None of the packages need system dependencies."
             echo "::endgroup::"
             exit 0
           fi
