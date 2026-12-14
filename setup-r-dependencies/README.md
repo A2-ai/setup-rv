@@ -15,7 +15,7 @@ steps:
   - uses: r-lib/actions/setup-r@v2
     with:
       use-public-rspm: true
-  - uses: JosiahParry/setup-rv/setup-r-dependencies@main
+  - uses: a2-ai/setup-rv/setup-r-dependencies@main
     with:
       extra-packages: any::rcmdcheck
       needs: check
